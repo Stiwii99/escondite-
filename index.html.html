@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>¡Escóndete! - Juego Multijugador</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;}
+body{background:#0f0f1a;}
+@keyframes pulso{0%,100%{transform:scale(1)}50%{transform:scale(1.12)}}
+.puls{animation:pulso 0.9s infinite}
+.btn:hover{opacity:0.85}
+.btn:active{transform:scale(0.97)}
+.mapcard:hover{transform:scale(1.06)!important;transition:all 0.15s}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script>
+const {useState,useEffect,useRef}=React;
+const CW=638,CH=370,SPD=2.7,SR=13,HR=10,REVEAL_R=92,FIND_R=23,GSECS=90,HSECS=5;
+const COLS=["#e74c3c","#3498db","#2ecc71","#f1c40f","#9b59b6","#e67e22"];
+const MAPS=[
+  {id:"forest",name:"Bosque",emoji:"🌲",floor:"#4a7c2f",wall:"#1a420a",acc:"#2f6015",
+   obs:[{x:10,y:10,w:65,h:55},{x:155,y:8,w:60,h:60},{x:280,y:12,w:60,h:52},
+        {x:410,y:8,w:60,h:58},{x:533,y:10,w:62,h:54},
+        {x:10,y:150,w:55,h:58},{x:155,y:147,w:65,h:58},{x:295,y:150,w:55,h:56},
+        {x:428,y:147,w:60,h:58},{x:563,y:150,w:58,h:56},
+        {x:10,y:287,w:63,h:65},{x:163,y:285,w:55,h:67},{x:303,y:287,w:63,h:65},
+        {x:450,y:285,w:58,h:67},{x:571,y:287,w:55,h:65}]},
+  {id:"city",name:"Ciudad",emoji:"🏙️",floor:"#7a7a7a",wall:"#2a2a2a",acc:"#404040",
+   obs:[{x:10,y:10,w:88,h:78},{x:160,y:10,w:88,h:78},{x:310,y:10,w:88,h:78},{x:460,y:10,w:88,h:78},
+        {x:10,y:136,w:88,h:78},{x:160,y:136,w:88,h:78},{x:310,y:136,w:88,h:78},{x:460,y:136,w:88,h:78},
+        {x:10,y:262,w:88,h:78},{x:160,y:262,w:88,h:78},{x:310,y:262,w:88,h:78},{x:460,y:262,w:88,h:78}]},
+  {id:"cave",name:"Cueva",emoji:"🦇",floor:"#14213e",wall:"#090e1e",acc:"#1a2744",
+   obs:[{x:5,y:5,w:112,h:58},{x:220,y:5,w:112,h:58},{x:435,y:5,w:112,h:58},
+        {x:5,y:150,w:98,h:72},{x:218,y:145,w:118,h:72},{x:455,y:150,w:98,h:72},
+        {x:5,y:284,w:112,h:74},{x:222,y:279,w:108,h:74},{x:440,y:284,w:108,h:74}]}
+];
+function cRect(cx,cy,cr,rx,ry,rw,rh){const nx=Math.max(rx,Math.min(cx,rx+rw)),ny=Math.max(ry,Math.min(cy,ry+rh)),dx=cx-nx,dy=cy-ny;return dx*dx+dy*dy<cr*cr;}
+function randPos(obs,r){let x,y,ok=false,t=0;while(!ok&&t<500){x=r+18+Math.random()*(CW-2*r-36);y=r+18+Math.random()*(CH-2*r-36);ok=!obs.some(o=>cRect(x,y,r+7,o.x,o.y,o.w,o.h));t++;}return{x,y};}
+function startMusic(ctx){const mel=[523,659,784,1047,784,659,523,440,523,659,784,659,523,440,392,440];const bas=[262,330,392,523,392,330,262,220,262,330,392,330,262,220,196,220];let b=0;const play=(f,tp,vol,dur)=>{try{const o=ctx.createOscillator(),g=ctx.createGain();o.connect(g);g.connect(ctx.destination);o.type=tp;o.frequency.value=f;g.gain.setValueAtTime(vol,ctx.currentTime);g.gain.exponentialRampToValueAtTime(0.001,ctx.currentTime+dur);o.start();o.stop(ctx.currentTime+dur);}catch(e){}};const iv=setInterval(()=>{const i=b%mel.length;play(mel[i],'square',0.07,0.18);if(b%2===0)play(bas[i],'triangle',0.05,0.28);b++;},200);return()=>clearInterval(iv);}
+function drawRR(c,x,y,w,h,r){c.beginPath();c.moveTo(x+r,y);c.lineTo(x+w-r,y);c.quadraticCurveTo(x+w,y,x+w,y+r);c.lineTo(x+w,y+h-r);c.quadraticCurveTo(x+w,y+h,x+w-r,y+h);c.lineTo(x+r,y+h);c.quadraticCurveTo(x,y+h,x,y+h-r);c.lineTo(x,y+r);c.quadraticCurveTo(x,y,x+r,y);c.closePath();}
+function drawPC(c,x,y,r,color,lbl){c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fillStyle=color;c.fill();c.strokeStyle="rgba(255,255,255,0.65)";c.lineWidth=1.5;c.stroke();c.fillStyle="#fff";c.font=`bold ${Math.round(r*.85)}px sans-serif`;c.textAlign="center";c.textBaseline="middle";c.fillText(lbl,x,y);c.textBaseline="alphabetic";}
+
+function App(){
+  const [scr,setScr]=useState("menu");
+  const [names,setNames]=useState(["Jugador 1","Jugador 2"]);
+  const [si,setSi]=useState(0);
+  const [map,setMap]=useState(MAPS[0]);
+  const [res,setRes]=useState(null);
+  const [hcd,setHcd]=useState(HSECS);
+  const [done,setDone]=useState(false);
+  const cvs=useRef(null);
+  const gRef=useRef(null);
+  const raf=useRef(null);
+  const ac=useRef(null);
+  const sm=useRef(null);
+  const nRef=useRef(names),siRef=useRef(0),mRef=useRef(MAPS[0]);
+  useEffect(()=>{nRef.current=names;},[names]);
+  useEffect(()=>{siRef.current=si;},[si]);
+  useEffect(()=>{mRef.current=map;},[map]);
+
+  useEffect(()=>{
+    if(scr==="menu"){try{const c=new AudioContext();ac.current=c;sm.current=startMusic(c);}catch(e){}}
+    else{sm.current?.();sm.current=null;ac.current?.close();ac.current=null;}
+    return()=>{sm.current?.();ac.current?.close();};
+  },[scr]);
+
+  useEffect(()=>{
+    if(scr!=="seeker-reveal")return;
+    setDone(false);
+    const fin=Math.floor(Math.random()*nRef.current.length);
+    let cnt=0;
+    const iv=setInterval(()=>{cnt++;if(cnt<22)setSi(i=>(i+1)%nRef.current.length);else{setSi(fin);siRef.current=fin;clearInterval(iv);setDone(true);}},80);
+    return()=>clearInterval(iv);
+  },[scr]);
+
+  useEffect(()=>{
+    if(scr!=="hiding")return;
+    setHcd(HSECS);
+    const iv=setInterval(()=>{setHcd(c=>{if(c<=1){clearInterval(iv);initGame();return 0;}return c-1;});},1000);
+    return()=>clearInterval(iv);
+  },[scr]);
+
+  function initGame(){
+    const obs=mRef.current.obs,n=nRef.current,s=siRef.current;
+    const hiders=n.filter((_,i)=>i!==s).map((nm,i)=>{const p=randPos(obs,HR);return{name:nm,color:COLS[(s+1+i)%COLS.length],...p,found:false};});
+    const sp=randPos(obs,SR);
+    gRef.current={seeker:{x:sp.x,y:sp.y},hiders,timeLeft:GSECS,keys:new Set(),running:true,lastTime:null,flash:{msg:"",timer:0}};
+    setScr("game");
+  }
+
+  useEffect(()=>{
+    if(scr!=="game")return;
+    const dn=e=>{const k=e.key.toLowerCase();if(["arrowup","arrowdown","arrowleft","arrowright"," "].includes(k))e.preventDefault();gRef.current?.keys.add(k);};
+    const up=e=>gRef.current?.keys.delete(e.key.toLowerCase());
+    window.addEventListener("keydown",dn);window.addEventListener("keyup",up);
+    return()=>{window.removeEventListener("keydown",dn);window.removeEventListener("keyup",up);};
+  },[scr]);
+
+  useEffect(()=>{
+    if(scr!=="game")return;
+    const canvas=cvs.current;if(!canvas)return;
+    const ctx=canvas.getContext("2d");
+    const mp=mRef.current,ns=nRef.current,s=siRef.current,obs=mp.obs;
+    const loop=(now)=>{
+      const g=gRef.current;if(!g?.running)return;
+      if(!g.lastTime)g.lastTime=now;
+      const dt=Math.min((now-g.lastTime)/1000,0.05);g.lastTime=now;
+      g.timeLeft=Math.max(0,g.timeLeft-dt);
+      if(g.flash.timer>0)g.flash.timer-=dt;
+      const k=g.keys;let dx=0,dy=0;
+      if(k.has("a")||k.has("arrowleft"))dx--;if(k.has("d")||k.has("arrowright"))dx++;
+      if(k.has("w")||k.has("arrowup"))dy--;if(k.has("s")||k.has("arrowdown"))dy++;
+      if(dx&&dy){dx*=.707;dy*=.707;}
+      const nx=g.seeker.x+dx*SPD,ny=g.seeker.y+dy*SPD;
+      if(nx>=SR&&nx<=CW-SR&&!obs.some(o=>cRect(nx,g.seeker.y,SR,o.x,o.y,o.w,o.h)))g.seeker.x=nx;
+      if(ny>=SR&&ny<=CH-SR&&!obs.some(o=>cRect(g.seeker.x,ny,SR,o.x,o.y,o.w,o.h)))g.seeker.y=ny;
+      for(const h of g.hiders){if(h.found)continue;const dx2=g.seeker.x-h.x,dy2=g.seeker.y-h.y;if(dx2*dx2+dy2*dy2<FIND_R*FIND_R){h.found=true;g.flash={msg:`¡Encontraste a ${h.name}! 🎉`,timer:2.5};}}
+      const fc=g.hiders.filter(h=>h.found).length;
+      if(fc===g.hiders.length||g.timeLeft<=0){g.running=false;setRes({found:fc,total:g.hiders.length,timeLeft:Math.ceil(g.timeLeft),seekerName:ns[s],seekerColor:COLS[s%COLS.length],hiders:[...g.hiders]});setScr("results");return;}
+      ctx.fillStyle=mp.floor;ctx.fillRect(0,0,CW,CH);
+      for(const o of obs){
+        ctx.fillStyle=mp.wall;ctx.fillRect(o.x,o.y,o.w,o.h);
+        ctx.fillStyle=mp.acc;ctx.fillRect(o.x+3,o.y+3,o.w-6,o.h-6);
+        ctx.strokeStyle="rgba(0,0,0,0.25)";ctx.lineWidth=1;ctx.strokeRect(o.x,o.y,o.w,o.h);
+        if(mp.id==="forest"){ctx.fillStyle="#1e4d0a";ctx.beginPath();ctx.arc(o.x+o.w/2,o.y+o.h*.44,o.w*.38,0,Math.PI*2);ctx.fill();ctx.fillStyle="#3a7018";ctx.beginPath();ctx.arc(o.x+o.w/2,o.y+o.h*.38,o.w*.27,0,Math.PI*2);ctx.fill();}
+        else if(mp.id==="city"){ctx.fillStyle="rgba(255,255,170,0.45)";for(let wy=o.y+9;wy<o.y+o.h-9;wy+=17)for(let wx=o.x+9;wx<o.x+o.w-9;wx+=17)ctx.fillRect(wx,wy,9,9);}
+      }
+      ctx.beginPath();ctx.arc(g.seeker.x,g.seeker.y,REVEAL_R,0,Math.PI*2);ctx.strokeStyle="rgba(255,255,255,0.05)";ctx.lineWidth=1;ctx.stroke();
+      for(const h of g.hiders){const ddx=g.seeker.x-h.x,ddy=g.seeker.y-h.y,dist=Math.sqrt(ddx*ddx+ddy*ddy);if(h.found){ctx.globalAlpha=0.32;drawPC(ctx,h.x,h.y,HR,h.color,"✓");ctx.globalAlpha=1;}else if(dist<REVEAL_R){const a=Math.max(0.12,1-(dist-FIND_R)/(REVEAL_R-FIND_R));ctx.globalAlpha=Math.min(1,a);drawPC(ctx,h.x,h.y,HR,h.color,"?");ctx.globalAlpha=1;}}
+      ctx.beginPath();ctx.arc(g.seeker.x,g.seeker.y,SR+4,0,Math.PI*2);ctx.strokeStyle="rgba(255,255,255,0.22)";ctx.lineWidth=2;ctx.stroke();
+      drawPC(ctx,g.seeker.x,g.seeker.y,SR,COLS[s%COLS.length],ns[s][0].toUpperCase());
+      ctx.fillStyle="rgba(255,255,255,0.8)";ctx.font="bold 9px sans-serif";ctx.textAlign="center";ctx.textBaseline="top";ctx.fillText(ns[s],g.seeker.x,g.seeker.y+SR+2);ctx.textBaseline="alphabetic";
+      ctx.fillStyle="rgba(0,0,0,0.62)";ctx.fillRect(0,0,CW,31);ctx.fillRect(0,CH-21,CW,21);
+      ctx.fillStyle="#2ecc71";ctx.font="bold 12px sans-serif";ctx.textAlign="left";ctx.textBaseline="middle";ctx.fillText(`🔍 ${g.hiders.filter(h=>h.found).length}/${g.hiders.length} encontrados`,8,15.5);
+      const tl=Math.ceil(g.timeLeft);ctx.fillStyle=tl<20?"#e74c3c":"#fff";ctx.font="bold 14px monospace";ctx.textAlign="center";ctx.fillText(`⏱ ${tl}s`,CW/2,15.5);
+      ctx.fillStyle="rgba(255,255,255,0.6)";ctx.font="11px sans-serif";ctx.textAlign="right";ctx.fillText(`Buscador: ${ns[s]}`,CW-8,15.5);
+      ctx.fillStyle="rgba(255,255,255,0.38)";ctx.font="10px sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText("WASD / ↑↓←→ para mover",CW/2,CH-10.5);ctx.textBaseline="alphabetic";
+      if(g.flash.msg&&g.flash.timer>0){const a=Math.min(1,g.flash.timer);ctx.globalAlpha=a;ctx.fillStyle="rgba(0,0,0,0.82)";drawRR(ctx,CW/2-148,CH/2-26,296,52,10);ctx.fill();ctx.fillStyle="#2ecc71";ctx.font="bold 16px sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(g.flash.msg,CW/2,CH/2);ctx.globalAlpha=1;ctx.textBaseline="alphabetic";}
+      raf.current=requestAnimationFrame(loop);
+    };
+    raf.current=requestAnimationFrame(loop);
+    return()=>cancelAnimationFrame(raf.current);
+  },[scr]);
+
+  const pg={background:"#0f0f1a",color:"#fff",fontFamily:"system-ui,sans-serif",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:"24px",minHeight:"100vh"};
+  const cd={background:"#16213e",borderRadius:"12px",padding:"20px 24px",border:"1px solid #1e2d52"};
+  const btn=(bg,p="11px 24px")=>({padding:p,borderRadius:"8px",border:"none",cursor:"pointer",fontSize:"14px",fontWeight:600,background:bg,color:"#fff"});
+  const inp={padding:"9px 13px",borderRadius:"8px",border:"1px solid #2a3a5c",background:"#0d1a30",color:"#fff",fontSize:"14px",width:"185px",outline:"none"};
+
+  if(scr==="menu")return React.createElement("div",{style:pg},
+    React.createElement("div",{style:{textAlign:"center"}},
+      React.createElement("div",{style:{fontSize:"80px",lineHeight:1,marginBottom:"12px"}},"🙈"),
+      React.createElement("div",{style:{fontSize:"38px",fontWeight:700,letterSpacing:"-1px",marginBottom:"6px"}},"¡Escóndete!"),
+      React.createElement("div",{style:{color:"#5a6a8a",fontSize:"14px",marginBottom:"28px"}},"Juego multijugador de escondite · 🎵 Música activada"),
+      React.createElement("button",{className:"btn",style:{...btn("#e74c3c","16px 48px"),fontSize:"18px"},onClick:()=>setScr("setup")},"¡Jugar!"),
+      React.createElement("div",{style:{color:"#2a3a5a",fontSize:"12px",marginTop:"20px"}},"2 a 6 jugadores · 3 mapas · 90 segundos")
+    )
+  );
+  if(scr==="setup")return React.createElement("div",{style:pg},
+    React.createElement("div",{style:{fontSize:"26px",fontWeight:700,marginBottom:"18px"}},"👥 ¿Quiénes juegan?"),
+    React.createElement("div",{style:{display:"flex",flexDirection:"column",gap:"10px",marginBottom:"16px"}},
+      names.map((n,i)=>React.createElement("div",{key:i,style:{display:"flex",alignItems:"center",gap:"10px"}},
+        React.createElement("div",{style:{width:22,height:22,borderRadius:"50%",background:COLS[i%COLS.length],flexShrink:0}}),
+        React.createElement("input",{style:inp,value:n,placeholder:`Jugador ${i+1}`,onChange:e=>{const a=[...names];a[i]=e.target.value;setNames(a);}}),
+        names.length>2&&React.createElement("button",{className:"btn",style:btn("#7a1010","7px 12px"),onClick:()=>setNames(names.filter((_,j)=>j!==i))},"✕")
+      ))
+    ),
+    names.length<6&&React.createElement("button",{className:"btn",style:{...btn("#27ae60"),marginBottom:"18px"},onClick:()=>setNames([...names,`Jugador ${names.length+1}`])},"+ Agregar jugador"),
+    React.createElement("div",{style:{display:"flex",gap:"10px"}},
+      React.createElement("button",{className:"btn",style:btn("#444"),onClick:()=>setScr("menu")},"← Atrás"),
+      React.createElement("button",{className:"btn",style:{...btn("#e74c3c"),opacity:names.some(n=>!n.trim())||names.length<2?.5:1},disabled:names.some(n=>!n.trim())||names.length<2,onClick:()=>setScr("map-select")},"Elegir mapa →")
+    )
+  );
+  if(scr==="map-select")return React.createElement("div",{style:pg},
+    React.createElement("div",{style:{fontSize:"26px",fontWeight:700,marginBottom:"18px"}},"🗺️ Elige el mapa"),
+    React.createElement("div",{style:{display:"flex",gap:"14px",flexWrap:"wrap",justifyContent:"center",marginBottom:"22px"}},
+      MAPS.map(m=>React.createElement("div",{className:"mapcard",key:m.id,onClick:()=>setMap(m),
+        style:{...cd,cursor:"pointer",textAlign:"center",width:"135px",border:map.id===m.id?"2px solid #e74c3c":"1px solid #1e2d52",transform:map.id===m.id?"scale(1.07)":"scale(1)",transition:"all 0.15s"}},
+        React.createElement("div",{style:{fontSize:"42px",lineHeight:1.2}},m.emoji),
+        React.createElement("div",{style:{fontWeight:600,marginTop:"8px"}},m.name),
+        map.id===m.id&&React.createElement("div",{style:{color:"#e74c3c",fontSize:"11px",marginTop:"4px"}},"✓ Seleccionado")
+      ))
+    ),
+    React.createElement("div",{style:{display:"flex",gap:"10px"}},
+      React.createElement("button",{className:"btn",style:btn("#444"),onClick:()=>setScr("setup")},"← Atrás"),
+      React.createElement("button",{className:"btn",style:btn("#e74c3c"),onClick:()=>setScr("seeker-reveal")},"¡Empezar! →")
+    )
+  );
+  if(scr==="seeker-reveal")return React.createElement("div",{style:pg},
+    React.createElement("div",{style:{textAlign:"center"}},
+      React.createElement("div",{style:{fontSize:"64px",marginBottom:"12px"}},"🎲"),
+      React.createElement("div",{style:{fontSize:"24px",fontWeight:700,marginBottom:"18px"}},"Eligiendo al buscador..."),
+      React.createElement("div",{style:{...cd,textAlign:"center",minWidth:"255px",marginBottom:"18px"}},
+        React.createElement("div",{style:{color:"#5a6a8a",fontSize:"13px",marginBottom:"10px"}},"El buscador es:"),
+        React.createElement("div",{style:{fontSize:"30px",fontWeight:700,color:COLS[si%COLS.length],minHeight:"38px"}},names[si]||"..."),
+        done&&React.createElement("div",{style:{color:"#5a6a8a",fontSize:"13px",marginTop:"10px"}},"¡No mires mientras los demás se esconden! 🙈")
+      ),
+      done&&React.createElement("button",{className:"btn",style:{...btn("#e74c3c","12px 28px"),fontSize:"15px"},onClick:()=>setScr("hiding")},"¡Entendido, ya me volteo! 🙈")
+    )
+  );
+  if(scr==="hiding")return React.createElement("div",{style:pg},
+    React.createElement("div",{style:{textAlign:"center"}},
+      React.createElement("div",{style:{fontSize:"80px",marginBottom:"12px"}},"🙈"),
+      React.createElement("div",{style:{fontSize:"24px",fontWeight:700,color:"#e74c3c",marginBottom:"16px"}},"¡Buscador no mires!"),
+      React.createElement("div",{style:cd},
+        React.createElement("div",{style:{color:"#5a6a8a",fontSize:"13px",marginBottom:"12px"}},"Los demás están escondiéndose..."),
+        React.createElement("div",{className:"puls",style:{fontSize:"80px",fontWeight:700,color:"#e74c3c",lineHeight:1}},hcd),
+        React.createElement("div",{style:{color:"#5a6a8a",fontSize:"13px",marginTop:"6px"}},"segundos")
+      )
+    )
+  );
+  if(scr==="game")return React.createElement("div",{style:{background:"#0f0f1a",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:"12px",minHeight:"100vh"}},
+    React.createElement("canvas",{ref:cvs,width:CW,height:CH,style:{borderRadius:"8px",border:"2px solid #1e2d52",maxWidth:"100%",display:"block"}}),
+    React.createElement("div",{style:{marginTop:"10px",display:"flex",flexDirection:"column",alignItems:"center",gap:"3px"}},
+      React.createElement("button",{className:"btn",style:btn("#1e2d52","8px 16px"),onPointerDown:()=>gRef.current?.keys.add("arrowup"),onPointerUp:()=>gRef.current?.keys.delete("arrowup"),onPointerLeave:()=>gRef.current?.keys.delete("arrowup")},"▲"),
+      React.createElement("div",{style:{display:"flex",gap:"3px"}},
+        React.createElement("button",{className:"btn",style:btn("#1e2d52","8px 16px"),onPointerDown:()=>gRef.current?.keys.add("arrowleft"),onPointerUp:()=>gRef.current?.keys.delete("arrowleft"),onPointerLeave:()=>gRef.current?.keys.delete("arrowleft")},"◄"),
+        React.createElement("button",{className:"btn",style:btn("#1e2d52","8px 16px"),onPointerDown:()=>gRef.current?.keys.add("arrowdown"),onPointerUp:()=>gRef.current?.keys.delete("arrowdown"),onPointerLeave:()=>gRef.current?.keys.delete("arrowdown")},"▼"),
+        React.createElement("button",{className:"btn",style:btn("#1e2d52","8px 16px"),onPointerDown:()=>gRef.current?.keys.add("arrowright"),onPointerUp:()=>gRef.current?.keys.delete("arrowright"),onPointerLeave:()=>gRef.current?.keys.delete("arrowright")},"►")
+      )
+    )
+  );
+  if(scr==="results"&&res)return React.createElement("div",{style:pg},
+    React.createElement("div",{style:{textAlign:"center"}},
+      React.createElement("div",{style:{fontSize:"64px",marginBottom:"8px"}},res.found===res.total?"🏆":"⏰"),
+      React.createElement("div",{style:{fontSize:"24px",fontWeight:700,marginBottom:"18px"}},res.found===res.total?"¡El buscador ganó!":"¡Se acabó el tiempo!"),
+      React.createElement("div",{style:{...cd,minWidth:"280px",marginBottom:"18px",textAlign:"left"}},
+        React.createElement("div",{style:{textAlign:"center",marginBottom:"12px"}},
+          React.createElement("span",{style:{color:"#5a6a8a",fontSize:"13px"}},"Buscador: "),
+          React.createElement("span",{style:{color:res.seekerColor,fontWeight:700}},res.seekerName)
+        ),
+        React.createElement("div",{style:{textAlign:"center",fontSize:"30px",fontWeight:700,marginBottom:"14px"}},
+          `${res.found}/${res.total}`,React.createElement("span",{style:{fontSize:"14px",color:"#5a6a8a",fontWeight:400}}," encontrados")
+        ),
+        React.createElement("div",{style:{borderTop:"1px solid #1e2d52",paddingTop:"12px"}},
+          res.hiders.map((h,i)=>React.createElement("div",{key:i,style:{display:"flex",alignItems:"center",gap:"8px",padding:"7px 0",borderBottom:i<res.hiders.length-1?"1px solid #0d1a30":"none"}},
+            React.createElement("div",{style:{width:15,height:15,borderRadius:"50%",background:h.color,flexShrink:0}}),
+            React.createElement("span",{style:{flex:1,fontSize:"14px"}},h.name),
+            React.createElement("span",{style:{color:h.found?"#2ecc71":"#e74c3c",fontWeight:600,fontSize:"13px"}},h.found?"✓ Atrapado":"✗ Escapó")
+          ))
+        ),
+        res.timeLeft>0&&React.createElement("div",{style:{textAlign:"center",color:"#5a6a8a",fontSize:"12px",marginTop:"10px"}},`Tiempo restante: ${res.timeLeft}s`)
+      ),
+      React.createElement("div",{style:{display:"flex",gap:"10px",justifyContent:"center"}},
+        React.createElement("button",{className:"btn",style:btn("#27ae60"),onClick:()=>{setRes(null);setScr("setup");}},"\uD83D\uDD04 Jugar de nuevo"),
+        React.createElement("button",{className:"btn",style:btn("#444"),onClick:()=>{setRes(null);setScr("menu");}},"\uD83C\uDFE0 Menú")
+      )
+    )
+  );
+  return null;
+}
+ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(App));
+</script>
+</body>
+</html>
